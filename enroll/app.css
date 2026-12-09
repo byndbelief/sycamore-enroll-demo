@@ -421,3 +421,15 @@ h1[tabindex="-1"]:focus,main[tabindex="-1"]:focus{outline:none}
 .fhome{display:block;line-height:0;border-radius:4px}.fhome:focus-visible{outline:2px solid #fff;outline-offset:3px}
 .ds-jumps{list-style:none;margin:6px 0 0;padding:0}.ds-jumps .ds-row{width:100%}
 .hap{list-style:none;margin:8px 0 0;padding:0}.hap li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 12px;padding:9px 0;border-top:1px solid var(--line,#e3dccf);font-size:14px}.hap li:first-child{border-top:0}.hap .lnk{min-height:32px;white-space:nowrap}
+
+/* 9 Dec 2026: grade by stage, returning students, who emails come from */
+.gst .gsn{min-width:44px;min-height:32px;font:inherit;font-weight:700;font-variant-numeric:tabular-nums}
+.t .zero{color:var(--o-ink-2)}
+.esig{margin-top:14px;padding-top:10px;border-top:1px solid var(--o-line,#e2dccd)}
+.signer{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;padding:10px 12px 12px}
+.signer .fld{flex:1 1 240px}
+.backacts{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.back-btns{display:flex;flex-direction:column;gap:10px;margin:18px 0 8px;max-width:420px}
+.back-btns .btn{min-height:48px;justify-content:center}
+.back-chg{margin-top:18px}
+.st4 .stat span,.st4 .stat small{display:block}

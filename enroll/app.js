@@ -81,9 +81,11 @@ function blankState(now) {
                    { k: 'county', en: 'Lives in Orange County', how: 'Checked with two proofs of residency' },
                    { k: 'local', en: 'Attends, or lives in the boundary of, the neighborhood public school', how: 'Checked against the address' }],
       seats: { TK: 20, K: 14, 1: 3, 2: 2, 3: 2, 4: 1, 5: 2, 6: 4, 7: 1, 8: 0 },
-      autoOffer: true, remind: true
+      autoOffer: true, remind: true,
+      signer: ''   // who the emails come from: a person's name, set on Email wording (9 Dec 2026)
     },
     families: [], tours: [], bookings: [], apps: [], draws: {}, emails: [], audit: [], notes: [], exports: [], plan: [],
+    current: [], backAsked: null,   // students here this year, and whether each is coming back (9 Dec 2026)
     staff: [{ id: 's1', name: 'Office', email: 'office@school.example', role: 'office' },
             { id: 's3', name: 'Sarah', email: 'sarah@school.example', role: 'director' }, { id: 's4', name: 'Bloomwell team', email: 'team@agency.example', role: 'marketing' }],
     tplText: {}
@@ -115,10 +117,15 @@ var TPL = {
 function fill(s, v) { return s.replace(/\{(\w+)\}/g, function (m, k) { return v[k] != null ? v[k] : m; }); }
 function email(S, f, tpl, vars, a) {
   vars = vars || {}; vars.year = vars.year || S.cfg.label;
-  var e = { id: id(S, 'e'), fam: f.id, app: a ? a.id : null, tpl: tpl, lang: f.lang, at: S.now, vars: vars, subject: fill(TPL[tpl][f.lang] || TPL[tpl].en, vars) };
+  var e = { id: id(S, 'e'), fam: f.id, app: a ? a.id : null, tpl: tpl, lang: f.lang, at: S.now, vars: vars, subject: fill(TPL[tpl][f.lang] || TPL[tpl].en, vars), from: signer(S) };
   var lt = liveText(S, tpl, f.lang); if (lt) e.custom = { subject: lt.subject, body: lt.body, v: lt.v };
   S.emails.push(e); return e;
 }
+
+// who an email comes from: the name the office typed, or the office itself. Emails already sent keep the name they went out with.
+var OFFICE_NAME = 'The enrollment office';
+function signer(S) { return (S.cfg.signer || '').trim() || OFFICE_NAME; }
+function setSigner(S, name, who) { if (!can(who, 'emails')) return { err: 'role' }; name = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 40); if (/[<>@{}]/.test(name)) return { err: 'name' }; var was = signer(S); S.cfg.signer = name; if (signer(S) !== was) log(S, STAFF[who], 'Emails', 'Emails now come from ' + signer(S) + ' (was ' + was + ')'); return { ok: true, name: signer(S) }; }
 
 // ---------- family actions ----------
 function joinInterest(S, d) {
@@ -382,6 +389,41 @@ function stage(S, f) {
   return 'int';
 }
 
+// every family counted once, by the grade they want and where they stand today
+var BOARD = ['int', 'tour', 'app', 'off', 'wl', 'reg', 'done', 'dec'];
+function famGrade(S, f) { var as = appsOf(S, f.id); return as.length ? as[as.length - 1].child.grade : (f.grade || ''); }
+function byGrade(S) {
+  var rows = {}, tot = {}; GRADES.concat(['']).forEach(function (g) { rows[g] = {}; });
+  S.families.forEach(function (f) { var g = famGrade(S, f); if (!rows[g]) g = ''; var st = stage(S, f); rows[g][st] = (rows[g][st] || 0) + 1; tot[st] = (tot[st] || 0) + 1; });
+  function line(g, o) { var n = BOARD.map(function (k) { return o[k] || 0; }); return { grade: g, n: n, all: n.reduce(function (a, b) { return a + b; }, 0) }; }
+  return { stages: BOARD, rows: GRADES.concat(['']).map(function (g) { return line(g, rows[g]); }).filter(function (r) { return r.grade || r.all; }), total: line('all', tot) };
+}
+
+// ---------- students here this year: one tick to say they are coming back ----------
+function nextGrade(g) { var i = GRADES.indexOf(g); return i >= 0 && i < GRADES.length - 1 ? GRADES[i + 1] : null; }
+function cur(S, cid) { for (var i = 0; i < S.current.length; i++) if (S.current[i].id === cid) return S.current[i]; return null; }
+function answerBack(S, cid, yes, who) {
+  var c = cur(S, cid); if (!c) return { err: 'missing' };
+  if (who && !can(who, 'families')) return { err: 'role' };
+  c.back = yes ? 'yes' : 'no'; c.at = S.now; c.by = who ? STAFF[who] : 'family';
+  log(S, who ? STAFF[who] : 'Family', 'Returning', c.child + (yes ? ' is coming back' : ' is not coming back') + ' for ' + gradeLong(c.next) + (who ? ' (marked by the office)' : ''));
+  return { ok: true, c: c };
+}
+function returning(S) {
+  var by = {}; GRADES.forEach(function (g) { by[g] = [0, 0, 0]; });
+  S.current.forEach(function (c) { if (by[c.next]) by[c.next][c.back === 'yes' ? 0 : c.back === 'no' ? 1 : 2]++; });
+  var rows = GRADES.filter(function (g) { return by[g][0] + by[g][1] + by[g][2] > 0; }).map(function (g) { return { grade: g, yes: by[g][0], no: by[g][1], wait: by[g][2], all: by[g][0] + by[g][1] + by[g][2] }; });
+  var t = { yes: 0, no: 0, wait: 0, all: 0 }; rows.forEach(function (r) { t.yes += r.yes; t.no += r.no; t.wait += r.wait; t.all += r.all; });
+  return { rows: rows, total: t };
+}
+function remindBack(S, who) {
+  if (!can(who, 'families')) return { err: 'role' };
+  var L = S.current.filter(function (c) { return !c.back; }); if (!L.length) return { err: 'none' };
+  L.forEach(function (c) { c.reminded = S.now; });
+  log(S, STAFF[who], 'Returning', 'Sent a reminder to ' + L.length + ' families who have not answered');
+  return { ok: true, n: L.length };
+}
+
 // ---------- staff: sign-in and roles ----------
 function staffBy(S, k, v) { return (S.staff || []).filter(function (p) { return p[k] === v && !p.removed; })[0] || null; }
 function signInCode(S, email) {
@@ -455,7 +497,8 @@ var API = { ms: ms, iso: iso, addDays: addDays, day: day, at: at, daysBetween: d
   groupOf: groupOf, pool: pool, needsDraw: needsDraw, drawOrder: drawOrder, runDraw: runDraw, signOff: signOff, sendOffers: sendOffers, respond: respond, withdraw: withdraw, nextOnWaitlist: nextOnWaitlist,
   DOCS: DOCS, FORMS: FORMS, upload: upload, reviewDoc: reviewDoc, openDoc: openDoc, sign: sign, docName: docName, packetDone: packetDone,
   checkIn: checkIn, exportRows: exportRows, exportCsv: exportCsv, csv: csv, setSeats: setSeats, movePriority: movePriority, setToggle: setToggle, addNote: addNote,
-  tick: tick, STEPS: STEPS, staffBy: staffBy, signInCode: signInCode, verifyCode: verifyCode, invite: invite, setRole: setRole, removePerson: removePerson, VARS: VARS, liveText: liveText, pendingText: pendingText, editTemplate: editTemplate, checkSpanish: checkSpanish, resetTemplate: resetTemplate, report: report, results: results, shown: shown, rate: rate, resultsCsv: resultsCsv, stage: stage };
+  tick: tick, STEPS: STEPS, staffBy: staffBy, signInCode: signInCode, verifyCode: verifyCode, invite: invite, setRole: setRole, removePerson: removePerson, VARS: VARS, liveText: liveText, pendingText: pendingText, editTemplate: editTemplate, checkSpanish: checkSpanish, resetTemplate: resetTemplate, report: report, results: results, shown: shown, rate: rate, resultsCsv: resultsCsv, stage: stage,
+  signer: signer, setSigner: setSigner, OFFICE_NAME: OFFICE_NAME, BOARD: BOARD, famGrade: famGrade, byGrade: byGrade, nextGrade: nextGrade, cur: cur, answerBack: answerBack, returning: returning, remindBack: remindBack };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.ENR = API;
 })(this);
 
@@ -545,6 +588,15 @@ function build(scenario, opts) {
   if (vf) {
     S.notes.push({ fam: vf.id, by: 'Office', at: '2027-01-07T10:15', text: 'Prefers email after 6 pm. Mateo’s teacher is Ms. Ortega.' });
   }
+  // students here this year (invented), asked on Dec 1 whether they are coming back. Its own random stream, so the families above never change.
+  var r2 = E.rng('sycamore-current-2026'), NOW = { TK: 18, K: 22, 1: 20, 2: 19, 3: 21, 4: 17, 5: 14, 6: 12, 7: 10 }, late2 = scenario !== 'before', n2 = 0;
+  S.backAsked = '2026-12-01T09:00';
+  E.GRADES.forEach(function (g) { for (var i = 0; i < (NOW[g] || 0); i++) {
+    var es2 = r2() < 0.3, pf = es2 ? pick(r2, ES_FIRST) : pick(r2, FIRST_P), ln = pick(r2, LAST), roll2 = r2(), when2 = within(r2, '2026-12-01T10:00', late2 ? '2027-01-06T18:00' : '2026-12-06T20:00');
+    var c = { id: 'c' + (++n2), child: pick(r2, KIDS) + ' ' + ln.charAt(0) + '.', parent: pf + ' ' + ln, grade: g, next: E.nextGrade(g), lang: es2 ? 'es' : 'en', back: null, at: null };
+    if (roll2 < (late2 ? 0.88 : 0.52)) { c.back = 'yes'; c.at = when2; c.by = 'family'; } else if (roll2 < (late2 ? 0.94 : 0.55)) { c.back = 'no'; c.at = when2; c.by = 'family'; }
+    S.current.push(c);
+  } });
   S.scenario = scenario; S.visitor = vf ? vf.id : null;
   return S;
 }
@@ -615,7 +667,9 @@ function emailBody(e, l) {
 function subj(e, l) { l = l || e.lang; if (e.custom && e.lang === l) return E.fill(e.custom.subject, fmtVars(e.vars, l)); var t = E.TPL[e.tpl], v = Object.assign({}, e.vars || {}); if (v.grade && GN[v.grade]) v.grade = (GN[v.grade] ? gname(v.grade, l) : esc(v.grade)); if (v.tour && /^\d{4}-/.test(v.tour)) v.tour = fDay(v.tour + 'T12:00', l === 'es' ? 'es-US' : 'en-US'); return E.fill(l === 'es' ? t.es : t.en, v); }
 function fmtVars(v, l) { var o = Object.assign({}, v || {}), lc = l === 'es' ? 'es-US' : 'en-US'; if (o.grade && GN[o.grade]) o.grade = gname(o.grade, l); if (o.tour && /^\d{4}-/.test(o.tour)) o.tour = fDay(o.tour + 'T12:00', lc); if (o.accept_by && /^\d{4}-/.test(o.accept_by)) o.accept_by = fDTy(o.accept_by, lc); if (o.dob && /^\d{4}-/.test(o.dob)) o.dob = fDate(o.dob, lc); return o; }
 function customBody(c, v, l) { var o = fmtVars(v, l); return c.body.split(/\n\s*\n/).map(function (para) { return '<p>' + esc(E.fill(para, o)).replace(/\n/g, '<br>') + '</p>'; }).join(''); }
-function emailCard(e, l) { l = l || e.lang; if (e.custom && e.lang === l) return '<div class="email"><div class="eh"><b>' + esc(E.fill(e.custom.subject, fmtVars(e.vars, l))) + '</b><br>' + (l === 'es' ? 'De' : 'From') + ': Sycamore Creek Community Charter School · ' + fDT(e.at, l === 'es' ? 'es-US' : 'en-US') + '</div><div class="eb">' + customBody(e.custom, e.vars, l) + '</div></div>'; return '<div class="email"><div class="eh"><b>' + esc(subj(e, l)) + '</b><br>' + (l === 'es' ? 'De' : 'From') + ': Sycamore Creek Community Charter School · ' + fDT(e.at, l === 'es' ? 'es-US' : 'en-US') + '</div><div class="eb">' + emailBody(e, l) + '</div></div>'; }
+function emailCard(e, l) { l = l || e.lang; if (e.custom && e.lang === l) return '<div class="email"><div class="eh"><b>' + esc(E.fill(e.custom.subject, fmtVars(e.vars, l))) + '</b><br>' + (l === 'es' ? 'De' : 'From') + ': ' + fromName(e, l) + ', Sycamore Creek Community Charter School · ' + fDT(e.at, l === 'es' ? 'es-US' : 'en-US') + '</div><div class="eb">' + customBody(e.custom, e.vars, l) + sig(e, l) + '</div></div>'; return '<div class="email"><div class="eh"><b>' + esc(subj(e, l)) + '</b><br>' + (l === 'es' ? 'De' : 'From') + ': ' + fromName(e, l) + ', Sycamore Creek Community Charter School · ' + fDT(e.at, l === 'es' ? 'es-US' : 'en-US') + '</div><div class="eb">' + emailBody(e, l) + sig(e, l) + '</div></div>'; }
+function fromName(e, l) { var n = e.from || E.signer(S); return esc(n === E.OFFICE_NAME && l === 'es' ? 'La oficina de inscripción' : n); }
+function sig(e, l) { var n = e.from || E.signer(S), es = l === 'es', one = n !== E.OFFICE_NAME; return '<p class="esig">' + (es ? (one ? 'Si responde a este correo, me llega a mí.' : 'Si responde a este correo, nos llega a la oficina.') : (one ? 'If you reply to this email, it comes to me.' : 'If you reply to this email, it comes to us in the office.')) + '<br><b>' + esc(one ? n : (es ? 'La oficina de inscripción' : n)) + '</b><br>Sycamore Creek Community Charter School</p>'; }
 
 // ---------- the family frame ----------
 function famShell(body) {
@@ -626,6 +680,7 @@ function famShell(body) {
     '<footer class="ffoot"><span>' + T('Questions? Call the office:', '¿Preguntas? Llame a la oficina:') + ' <a href="tel:7145943660">714-594-3660</a></span><span class="sample">' + T('Sample data', 'Datos de muestra') + '</span></footer></div>';
 }
 function famNav() {
+  if (UI.plain) return '';
   var r = location.hash.split('?')[0], has = myApps().length;
   var L = [['#/f/interest', T('Interest list', 'Lista de interés')], ['#/f/tour', T('Tours', 'Visitas')], [has ? '#/f/status' : '#/f/apply', has ? T('My application', 'Mi solicitud') : T('Apply', 'Solicitar')]];
   return '<nav class="fnav" aria-label="' + T('Enrollment', 'Inscripción') + '">' + L.map(function (l) { return '<a href="' + l[0] + '"' + (r.indexOf(l[0]) === 0 ? ' aria-current="page"' : '') + '>' + l[1] + '</a>'; }).join('') + '</nav>';
@@ -636,7 +691,7 @@ function enrKick() { return kick(T('Enrollment ', 'Inscripción ') + esc(S.cfg.l
 function alertBox(kind, b, rest) { return '<div class="alert ' + kind + '" role="' + (kind === 'err' ? 'alert' : 'status') + '">' + I(kind === 'err' ? 'i-alert' : 'i-check') + '<span><b>' + b + '</b>' + (rest || '') + '</span></div>'; }
 
 // ---------- the office frame ----------
-var NAV = [['today', 'Today', 'i-home', 'families'], ['families', 'Families', 'i-users', 'families'], ['tours', 'Tours', 'i-cal', 'tours'], ['window', 'Window and lottery', 'i-dice', 'families'], ['results', 'Results', 'i-chart', 'results'], ['emails', 'Emails', 'i-mail', 'emails'], ['handoff', 'Hand-off', 'i-out', 'handoff'], ['roles', 'People and roles', 'i-key', 'audit'], ['audit', 'Audit log', 'i-list', 'audit']];
+var NAV = [['today', 'Today', 'i-home', 'families'], ['families', 'Families', 'i-users', 'families'], ['tours', 'Tours', 'i-cal', 'tours'], ['returning', 'Returning students', 'i-check', 'families'], ['window', 'Window and lottery', 'i-dice', 'families'], ['results', 'Results', 'i-chart', 'results'], ['emails', 'Emails', 'i-mail', 'emails'], ['handoff', 'Hand-off', 'i-out', 'handoff'], ['roles', 'People and roles', 'i-key', 'audit'], ['audit', 'Audit log', 'i-list', 'audit']];
 var TABS = [['today', 'Today', 'i-home'], ['families', 'Families', 'i-users'], ['tours', 'Tours', 'i-cal'], ['window', 'Lottery', 'i-dice'], ['more', 'More', 'i-more']];
 function todayCount() { return S.apps.filter(function (a) { return a.packet && Object.keys(a.packet.docs).some(function (k) { return a.packet.docs[k].st === 'wait'; }); }).length + S.apps.filter(function (a) { return a.at > E.addDays(S.now, -1); }).length; }
 function offShell(cur, title, body, o) {
@@ -831,6 +886,19 @@ F.packet = function () {
     '<p class="pri-note" style="margin-top:12px">' + T('Files go only to the school. Birth certificates are seen by the office and enrollment staff; IEP and 504 plans only by the director.', 'Los archivos solo van a la escuela. Las actas las ven la oficina y el personal de inscripción; los planes IEP y 504, solo la directora.') + ' ' + T('In this demo, your file stays on your device: only its name is kept.', 'En esta demostración, su archivo se queda en su dispositivo: solo se guarda el nombre.') + '</p>');
 };
 
+// ----- a student here this year: one tap to keep their place -----
+F.back = function (arg, q) { UI.plain = 1; try { return backPage(arg, q); } finally { UI.plain = 0; } };   // no Interest, Tours, Apply tabs: this family is already here
+function backPage(arg, q) {
+  var c = E.cur(S, (q && q.c) || ''), yr = esc(S.cfg.label);
+  if (!c) return famShell('<h1>' + T('This link has expired', 'Este enlace ya no sirve') + '</h1><p class="lede">' + T('Please call the office and we will help.', 'Llame a la oficina y con gusto le ayudamos.') + '</p>');
+  var g = gname(c.next), kid = esc(c.child.split(' ')[0]);
+  if (c.back === 'yes') return famShell(done(T(kid + '’s place is saved', 'El lugar de ' + kid + ' está guardado'), T(g + ', ' + yr + '. There is nothing else to fill in now. We will write in the spring with next steps.', g + ', ' + yr + '. No hay nada más que llenar por ahora. Le escribiremos en la primavera con los siguientes pasos.')) + '<p class="back-chg"><button type="button" class="lnk" data-act="back-undo" data-id="' + c.id + '">' + T('Change my answer', 'Cambiar mi respuesta') + '</button></p>');
+  if (c.back === 'no') return famShell('<h1>' + T('Thank you for telling us', 'Gracias por avisarnos') + '</h1><p class="lede">' + T('We have noted that ' + kid + ' is not coming back for ' + yr + '. We will miss you. If your plans change, call the office.', 'Anotamos que ' + kid + ' no regresará para ' + yr + '. Los vamos a extrañar. Si cambian sus planes, llame a la oficina.') + '</p><p class="back-chg"><button type="button" class="lnk" data-act="back-undo" data-id="' + c.id + '">' + T('Change my answer', 'Cambiar mi respuesta') + '</button></p>');
+  return famShell(enrKick() + '<h1>' + T('Is ' + kid + ' coming back next year?', '¿' + kid + ' regresa el próximo año?') + '</h1><p class="lede">' + T(kid + ' has a place in ' + g + ' for ' + yr + '. Students who are here now are not in the lottery. One tap is all we need.', kid + ' tiene un lugar en ' + g + ' para ' + yr + '. Los estudiantes actuales no entran al sorteo. Solo necesitamos un toque.') + '</p>' +
+    '<div class="back-btns"><button class="btn main" type="button" data-act="back-yes" data-id="' + c.id + '">' + I('i-check', 's') + T('Yes, save ' + kid + '’s place', 'Sí, guarden el lugar de ' + kid) + '</button><button class="btn" type="button" data-act="back-no" data-id="' + c.id + '">' + T('No, ' + kid + ' is not coming back', 'No, ' + kid + ' no regresa') + '</button></div>' +
+    '<p class="hint">' + T('Not sure yet? You can answer later from the same link.', '¿Aún no sabe? Puede responder después con el mismo enlace.') + '</p>');
+}
+
 /* Office screens (English only): Today, Families, Tours, Window and lottery, Results, Emails, Hand-off, People and roles, Audit log. */
 var O = {};
 function waitingDocs() { var out = []; S.apps.forEach(function (a) { if (!a.packet) return; Object.keys(a.packet.docs).forEach(function (k) { if (a.packet.docs[k].st === 'wait' && (k !== 'iep' || E.can(ROLE, 'iep'))) out.push([a, k]); }); }); return out.sort(function (x, y) { return x[0].packet.docs[x[1]].at < y[0].packet.docs[y[1]].at ? 1 : -1; }); }
@@ -1006,9 +1074,19 @@ O.results = function () {
   var wk = '<div class="tscroll" tabindex="0" role="region" aria-label="By week"><table class="t rt">' + th.replace('%s', 'Week of') + '<tbody>' + R.weeks.map(function (w) { return '<tr><th scope="row">' + fShort(w.week + 'T12:00', 'en-US') + '</th>' + w.n.map(function (n, i) { return '<td class="n">' + (i === 0 ? '<span class="wbar"><i style="width:' + Math.round(n / mx * 100) + '%"></i></span>' : '') + cell(n) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
   var note = lock('i-lock', 'Counts only. A count under 5 shows as “under 5”, so no number can point to one family. Each rate compares a step with the one before; rates show only when both counts are 5 or more. A family can apply without a tour, so a step can pass 100%.');
   var exp = '<button class="btn mini" type="button" data-act="results-csv">' + I('i-out', 's') + '<span class="hide-s">Export counts (CSV)</span><span class="sr">Export</span></button>';
-  return offShell('results', 'Results', chips + '<p class="when"><span>' + fDate(rg[0], 'en-US') + ' – ' + fDate(rg[1] > S.now ? S.now : rg[1], 'en-US') + '</span><span class="sample">Sample data</span></p>' + funnel + sec('By source and campaign', 'i-ad', null, src + note, { more: exp }) + sec('By week', 'i-chart', null, wk) +
+  return offShell('results', 'Results', chips + '<p class="when"><span>' + fDate(rg[0], 'en-US') + ' – ' + fDate(rg[1] > S.now ? S.now : rg[1], 'en-US') + '</span><span class="sample">Sample data</span></p>' + funnel + (mkt ? '' : gradeBoard()) + sec('By source and campaign', 'i-ad', null, src + note, { more: exp }) + sec('By week', 'i-chart', null, wk) +
     '<div class="ocols"><div>' + (mkt ? sec('What you can see', 'i-eye', null, '<div class="onote" style="border-top:0">This screen only: counts by week, source and campaign. No names, contact details, children, applications or documents.<small>Marketing (Bloomwell) role · set by the director</small></div>') : adLinks()) + '</div><div></div></div>');
 };
+// every family once, by the grade they want and where they stand today; each number opens that list
+function gradeBoard() {
+  if (!E.can(ROLE, 'families')) return '';
+  var B = E.byGrade(S), cols = B.stages.filter(function (k, i) { return B.total.n[i] > 0 || k === 'int' || k === 'tour' || k === 'app'; });
+  function num(g, k, n) { return n ? '<button type="button" class="lnk gsn" data-act="gs" data-g="' + g + '" data-v="' + k + '" aria-label="' + n + ' ' + (g === 'all' ? 'in all grades' : g ? gs(g) : 'grade not chosen') + ', ' + STG[k][0] + '">' + n + '</button>' : '<span class="zero">·</span>'; }
+  var body = B.rows.map(function (r) { return '<tr><th scope="row">' + (r.grade ? gs(r.grade) : 'Not sure yet') + '</th>' + cols.map(function (k) { return '<td class="n">' + num(r.grade, k, r.n[B.stages.indexOf(k)]) + '</td>'; }).join('') + '<td class="n"><b>' + r.all + '</b></td></tr>'; }).join('') +
+    '<tr class="tot"><th scope="row">All grades</th>' + cols.map(function (k) { return '<td class="n">' + num('all', k, B.total.n[B.stages.indexOf(k)]) + '</td>'; }).join('') + '<td class="n"><b>' + B.total.all + '</b></td></tr>';
+  return sec('By grade and stage', 'i-users', null, '<div class="tscroll" tabindex="0" role="region" aria-label="By grade and stage"><table class="t rt gst"><thead><tr><th>Grade for ' + esc(S.cfg.label) + '</th>' + cols.map(function (k) { return '<th class="n">' + STG[k][0] + '</th>'; }).join('') + '<th class="n">Families</th></tr></thead><tbody>' + body + '</tbody></table></div>' +
+    lock('i-info', 'Where every family stands today, counted once each. Tap a number to open that list. Marketing does not see this table.'), { id: 'bygrade', more: '<button class="btn mini" type="button" data-act="grade-csv">' + I('i-out', 's') + '<span class="hide-s">Export (CSV)</span><span class="sr">Export by grade</span></button>' });
+}
 function adLinks() { var c = UI.al || { c: 'Spring tours', w: 'Facebook', p: 'tour' };
   var base = location.href.split('#')[0] + '#/f/';
   return sec('Ad links', 'i-link', null, '<form style="padding:4px 12px 12px" data-act="adlink"><div class="fld" style="margin-top:8px"><label for="alc" style="font-size:14px">Campaign name</label><input type="text" id="alc" value="' + esc(c.c) + '" data-act="adl" style="min-height:40px;font-size:15px"></div><div class="two"><div class="fld" style="margin-top:8px"><label for="als" style="font-size:14px">Where it runs</label><select id="als" data-act="adl" style="min-height:40px;font-size:15px">' + ['Facebook', 'Instagram', 'Google'].map(function (x) { return '<option' + (c.w === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div><div class="fld" style="margin-top:8px"><label for="alp" style="font-size:14px">Opens</label><select id="alp" data-act="adl" style="min-height:40px;font-size:15px"><option value="tour">Tour booking</option><option value="interest"' + (c.p === 'interest' ? ' selected' : '') + '>Interest list</option></select></div></div>' +
@@ -1049,7 +1127,23 @@ O.sent = function () {
     (L.length > 80 ? '<p class="when"><span>Showing the newest 80 of ' + L.length + '. Each family’s page has all of theirs.</span></p>' : '') : empty('i-mail', 'Nothing sent yet', '')) +
     lock('i-info', week + ' in the last 7 days. In this sample they are shown on screen, not sent.'));
 };
-O.more = function () { var M = [['results', 'Results', 'Counts by week, source and campaign', 'i-chart'], ['sent', 'Emails sent', S.emails.length + ' sent, newest first', 'i-mail'], ['emails', 'Email wording', Object.keys(E.TPL).length + ' templates, English and Spanish', 'i-mail'], ['handoff', 'Hand-off', E.exportRows(S).length + ' students ready to export', 'i-out'], ['roles', 'People and roles', 'Office, director, marketing', 'i-key'], ['audit', 'Audit log', 'Every action, kept for the Board', 'i-list']].filter(function (m) { return E.can(ROLE, { results: 'results', sent: 'families', emails: 'emails', handoff: 'handoff', roles: 'audit', audit: 'audit' }[m[0]]); });
+O.returning = function () {
+  if (!E.can(ROLE, 'families')) return noRole();
+  var R = E.returning(S), t = R.total, f = UI.back || 'wait';
+  var stats = '<div class="stats st4"><div class="stat"><b>' + t.all + '</b><span>Students here now</span><small>TK to 7th grade</small></div><div class="stat"><b>' + t.yes + '</b><span>Coming back</span><small>' + (t.all ? Math.round(t.yes / t.all * 100) + '% of students' : '&nbsp;') + '</small></div><div class="stat"><b>' + t.no + '</b><span>Not coming back</span><small>seats that open</small></div><div class="stat"><b>' + t.wait + '</b><span>No answer yet</span><small>' + (S.backAsked ? 'asked ' + fShort(S.backAsked, 'en-US') : '&nbsp;') + '</small></div></div>';
+  var tbl = '<div class="tscroll" tabindex="0" role="region" aria-label="Returning students by grade"><table class="t rt"><thead><tr><th>Grade for ' + esc(S.cfg.label) + '</th><th class="n">Students</th><th class="n">Coming back</th><th class="n">Not coming back</th><th class="n">No answer yet</th></tr></thead><tbody>' +
+    R.rows.map(function (r) { return '<tr><th scope="row">' + gs(r.grade) + '</th><td class="n">' + r.all + '</td><td class="n">' + r.yes + '</td><td class="n">' + (r.no || '<span class="zero">·</span>') + '</td><td class="n">' + (r.wait || '<span class="zero">·</span>') + '</td></tr>'; }).join('') +
+    '<tr class="tot"><th scope="row">All grades</th><td class="n">' + t.all + '</td><td class="n">' + t.yes + '</td><td class="n">' + t.no + '</td><td class="n">' + t.wait + '</td></tr></tbody></table></div>';
+  var L = S.current.filter(function (c) { return f === 'wait' ? !c.back : c.back === f; });
+  var chips = '<div class="chips" role="group" aria-label="Show">' + [['wait', 'No answer yet', t.wait], ['yes', 'Coming back', t.yes], ['no', 'Not coming back', t.no]].map(function (c) { return '<button class="chip" type="button" data-act="backf" data-v="' + c[0] + '" aria-pressed="' + (f === c[0]) + '">' + c[1] + ' <i>' + c[2] + '</i></button>'; }).join('') + '</div>';
+  var list = L.length ? '<ul class="rows">' + L.slice(0, 60).map(function (c) {
+    var sub = gs(c.grade) + ' now · ' + gs(c.next) + ' next year · ' + esc(c.parent) + (c.back ? ' · answered ' + fShort(c.at, 'en-US') + (c.by !== 'family' ? ' (marked by ' + esc(c.by) + ')' : '') : c.reminded ? ' · reminded ' + fShort(c.reminded, 'en-US') : '');
+    var acts = c.back ? '<button class="btn mini" type="button" data-act="o-back" data-id="' + c.id + '" data-v="' + (c.back === 'yes' ? 'no' : 'yes') + '">Change to ' + (c.back === 'yes' ? 'not coming back' : 'coming back') + '</button>' : '<button class="btn mini" type="button" data-act="o-back" data-id="' + c.id + '" data-v="yes">' + I('i-check', 's') + 'Coming back</button><a class="lnk sm" href="#/f/back?c=' + c.id + '">The family’s page</a>';
+    return '<li class="row"><span class="av">' + ini(c.child) + '</span><span class="w"><b>' + esc(c.child) + '</b><span class="sub">' + sub + '</span></span><span class="r backacts">' + acts + '</span></li>'; }).join('') + '</ul>' + (L.length > 60 ? '<p class="when"><span>Showing 60 of ' + L.length + '.</span></p>' : '') : empty('i-check', f === 'wait' ? 'Everyone has answered' : 'No one here yet', '');
+  var rem = t.wait ? '<button class="btn mini" type="button" data-act="back-remind">' + I('i-mail', 's') + 'Remind the ' + t.wait + ' who haven’t answered</button>' : '';
+  return offShell('returning', 'Returning students', when() + stats + sec('By grade', 'i-users', null, tbl + lock('i-info', 'Students here now keep their place: they are not in the lottery and do not fill in the interest form. Each family gets one link and answers with one tap. A “not coming back” is a seat the school can offer.')) + sec('Students', 'i-check', L.length, chips + list, { more: rem }));
+};
+O.more = function () { var M = [['results', 'Results', 'Counts by week, source and campaign', 'i-chart'], ['returning', 'Returning students', E.returning(S).total.wait + ' have not answered yet', 'i-check'], ['sent', 'Emails sent', S.emails.length + ' sent, newest first', 'i-mail'], ['emails', 'Email wording', Object.keys(E.TPL).length + ' templates, English and Spanish', 'i-mail'], ['handoff', 'Hand-off', E.exportRows(S).length + ' students ready to export', 'i-out'], ['roles', 'People and roles', 'Office, director, marketing', 'i-key'], ['audit', 'Audit log', 'Every action, kept for the Board', 'i-list']].filter(function (m) { return E.can(ROLE, { results: 'results', returning: 'families', sent: 'families', emails: 'emails', handoff: 'handoff', roles: 'audit', audit: 'audit' }[m[0]]); });
   return offShell('more', 'More', '<section class="sec more"><ul class="rows">' + M.map(function (m) { return row(I(m[3], 's'), m[1], m[2], '', '#/o/' + m[0]); }).join('') + '</ul></section><p class="when"><span>Signed in as ' + esc(E.STAFF[ROLE]) + ' · ' + esc(E.ROLES[ROLE]) + '</span><button class="btn mini" type="button" data-act="signout">Sign out</button></p>'); };
 
 // ----- staff sign-in -----
@@ -1106,7 +1200,10 @@ O.emails = function (q) {
       '<div class="btnrow"><button class="btn mini" type="button" data-act="tpl-edit" data-tl="en">' + I('i-edit', 's') + 'Edit English</button><button class="btn mini" type="button" data-act="tpl-edit" data-tl="es">' + I('i-edit', 's') + 'Edit Spanish</button>' + (edited ? '<button class="btn mini" type="button" data-act="tpl-reset">Back to the original wording</button>' : '') + '</div>' +
       (es && es.checked ? lock('i-check', 'Spanish checked by ' + esc(es.checked) + ', ' + fShort(es.checkedAt, 'en-US') + '.') : lock('i-info', 'Each family gets the language they chose. A Spanish edit isn’t live until someone else checks it.')) + lock('i-mail', 'In this demo nothing is sent: every email shows on the family’s page and in their timeline.');
   }
-  return offShell('emails', 'Email wording', '<div class="list-detail"><div>' + sec('Templates', 'i-mail', Object.keys(E.TPL).length, list) + '</div><div>' + sec(esc(t.name) + (UI.editTpl ? ' · edit' : ' · preview'), UI.editTpl ? 'i-edit' : 'i-eye', null, body) + '</div></div>');
+  var sg = E.signer(S), named = sg !== E.OFFICE_NAME;
+  var from = sec('Who the emails come from', 'i-users', null, '<form class="signer" data-act="signer" novalidate><div class="fld" style="margin-top:0"><label for="sgn2" style="font-size:14px">Name families see</label><span class="hint" id="sgn2-h">A person’s name, for example the enrollment coordinator. Leave it empty to sign as the office.</span><input type="text" id="sgn2" maxlength="40" value="' + esc(named ? sg : '') + '" placeholder="' + esc(E.OFFICE_NAME) + '" aria-describedby="sgn2-h" style="min-height:40px;font-size:15px"></div><button class="btn main mini" type="submit">Save</button></form>' +
+    lock('i-mail', 'Now: <b>' + esc(sg) + '</b>, Sycamore Creek Community Charter School. A family’s reply goes to the office inbox, so a person answers it. Emails already sent keep the name they went out with.' + draft('Draft: the reply address is to confirm')));
+  return offShell('emails', 'Email wording', from + '<div class="list-detail"><div>' + sec('Templates', 'i-mail', Object.keys(E.TPL).length, list) + '</div><div>' + sec(esc(t.name) + (UI.editTpl ? ' · edit' : ' · preview'), UI.editTpl ? 'i-edit' : 'i-eye', null, body) + '</div></div>');
 };
 // the built-in wording as plain text, so an edit starts from what families get today
 function plainDefault(k, lg) {
@@ -1153,8 +1250,8 @@ function offerWhy(a) {
 var TOURS_MODE = /[?&]season=tours(&|$)/.test(location.search), WANT = TOURS_MODE ? 'before' : 'offers';
 var KEY = TOURS_MODE ? 'scc-enroll-demo-tours-v1' : 'scc-enroll-demo-v1';
 function save() { try { localStorage.setItem(KEY, JSON.stringify({ S: S, LANG: LANG, ROLE: ROLE })); } catch (e) { /* private window: the demo still works, it just starts over next time */ } }
-function load() { try { var x = JSON.parse(localStorage.getItem(KEY) || 'null'); if (x && x.S && x.S.v === 1 && x.S.sc === WANT && x.S.rv === 3) { S = x.S; if (!S.staff) { var b0 = E.blankState(S.now); S.staff = b0.staff; } S.tplText = S.tplText || {}; LANG = x.LANG || 'en'; ROLE = x.ROLE || 'family'; return true; } } catch (e) { } return false; }
-function start(sc) { S = X.build(sc); S.sc = sc; S.rv = 3; /* sample version: one Office role (8 Dec 2026); the school's published dates and preferences (7 Dec 2026) */ S.me = sc === 'offers' ? S.visitor : null; S.drafts = {}; UI.apply = null; save(); }
+function load() { try { var x = JSON.parse(localStorage.getItem(KEY) || 'null'); if (x && x.S && x.S.v === 1 && x.S.sc === WANT && x.S.rv === 4) { S = x.S; if (!S.staff) { var b0 = E.blankState(S.now); S.staff = b0.staff; } S.tplText = S.tplText || {}; LANG = x.LANG || 'en'; ROLE = x.ROLE || 'family'; return true; } } catch (e) { } return false; }
+function start(sc) { S = X.build(sc); S.sc = sc; S.rv = 4; /* sample version: grade board, returning students, email sender (9 Dec 2026); one Office role (8 Dec 2026); the school's published dates and preferences (7 Dec 2026) */ S.me = sc === 'offers' ? S.visitor : null; S.drafts = {}; UI.apply = null; save(); }
 
 function parse() {
   var h = location.hash.replace(/^#\/?/, ''), q = {}, p = h.split('?');
@@ -1338,6 +1435,14 @@ function act(el, e) {
     case 'sign-yes': if (!val('sgn').trim()) { document.getElementById('sgn').setAttribute('aria-invalid', 'true'); document.getElementById('sgn').focus(); return; } E.sign(S, id, el.dataset.form, val('sgn')); closeD(); save(); render(); return;
     // ----- office -----
     case 'fq': UI.fams.q = el.value; UI.fams.n = 40; var pos = el.selectionStart; render(); var q = document.getElementById('fq'); if (q) { q.focus(); try { q.setSelectionRange(pos, pos); } catch (x) { } } return;
+    case 'gs': UI.fams = { q: '', stage: el.dataset.v, grade: el.dataset.g === 'all' ? '' : el.dataset.g, src: '', sort: 'act', n: 40 }; go('#/o/families'); return;
+    case 'grade-csv': var GB = E.byGrade(S); download('families-by-grade.csv', E.csv([['grade'].concat(GB.stages.map(function (k) { return STG[k][0]; })).concat(['families'])].concat(GB.rows.concat([GB.total]).map(function (x) { return [x.grade === 'all' ? 'All grades' : x.grade || 'Not sure yet'].concat(x.n).concat([x.all]); })))); E.log(S, E.STAFF[ROLE], 'Export', 'Exported families by grade and stage'); save(); return;
+    case 'backf': UI.back = el.dataset.v; render(); return;
+    case 'o-back': E.answerBack(S, id, el.dataset.v === 'yes', ROLE); save(); render(); toast('Saved.'); return;
+    case 'back-remind': var rb = E.remindBack(S, ROLE); save(); render(); if (rb.ok) toast('Reminder sent to ' + rb.n + ' families. In this demo nothing is sent.'); return;
+    case 'back-yes': case 'back-no': E.answerBack(S, id, a === 'back-yes'); save(); render(); focusMain(); return;
+    case 'back-undo': var cb = E.cur(S, id); if (cb) { cb.back = null; cb.at = null; } save(); render(); focusMain(); return;
+    case 'signer': e.preventDefault(); var sr = E.setSigner(S, val('sgn2'), ROLE); if (sr.err) { toast(sr.err === 'name' ? 'Please use a name only: letters and spaces.' : 'This role can’t change that.'); return; } save(); render(); toast('Emails now come from ' + sr.name + '.'); return;
     case 'fstage': UI.fams.stage = el.dataset.v; UI.fams.n = 40; render(); return;
     case 'fgrade': UI.fams.grade = el.value; render(); document.getElementById('fg').focus(); return;
     case 'fsrc': UI.fams.src = el.value; render(); document.getElementById('fsrc').focus(); return;
