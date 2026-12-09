@@ -35,7 +35,7 @@ function gradeFor(dob, fallYear) {
 }
 
 // ---------- roles: who can do what (People and roles) ----------
-var ROLES = { office: 'Office', director: 'Director', marketing: 'Marketing (Bloomwell)' };   // office and enrollment are one role for now (Erik, 8 Dec 2026)
+var ROLES = { office: 'Office', director: 'Director', marketing: 'Marketing (agency)' };   // office and enrollment are one role for now (Erik, 8 Dec 2026)
 var PERMS = {
   results:   { office: 1, enroll: 1, director: 1, marketing: 1 },
   families:  { office: 1, enroll: 1, director: 1, marketing: 0 },
@@ -52,7 +52,7 @@ var PERMS = {
   audit:     { office: 1, enroll: 1, director: 1, marketing: 0 }
 };
 function can(role, what) { return !!(PERMS[what] && PERMS[what][role]); }
-var STAFF = { office: 'Office', enroll: 'Office', director: 'Sarah', marketing: 'Bloomwell team', system: 'System' };   // the name logged for a role; the app sets it to whoever is signed in
+var STAFF = { office: 'Office', enroll: 'Office', director: 'Director', marketing: 'Agency team', system: 'System' };   // the name logged for a role; the app sets it to whoever is signed in
 
 // ---------- sources ----------
 var SOURCES = { fb_ad: 'Facebook ad', fb_lead: 'Facebook lead form', google: 'Google search ad', instagram: 'Instagram', friend: 'A friend', website: 'Website', event: 'School event', unknown: 'Not known' };
@@ -87,7 +87,7 @@ function blankState(now) {
     families: [], tours: [], bookings: [], apps: [], draws: {}, emails: [], audit: [], notes: [], exports: [], plan: [],
     current: [], backAsked: null,   // students here this year, and whether each is coming back (9 Dec 2026)
     staff: [{ id: 's1', name: 'Office', email: 'office@school.example', role: 'office' },
-            { id: 's3', name: 'Sarah', email: 'sarah@school.example', role: 'director' }, { id: 's4', name: 'Bloomwell team', email: 'team@agency.example', role: 'marketing' }],
+            { id: 's3', name: 'Director', email: 'director@school.example', role: 'director' }, { id: 's4', name: 'Agency team', email: 'team@agency.example', role: 'marketing' }],
     tplText: {}
   };
 }
@@ -650,7 +650,7 @@ function build(scenario, opts) {
   // the visitor's family's offer stays open for the demo
   var vf = S.families.filter(function (f) { return f.parent.email === VISITOR.email; })[0];
   if (vf) {
-    S.notes.push({ fam: vf.id, by: 'Office', at: '2027-01-07T10:15', text: 'Prefers email after 6 pm. Mateo’s teacher is Ms. Ortega.' });
+    S.notes.push({ fam: vf.id, by: 'Office', at: '2027-01-07T10:15', text: 'Prefers email after 6 pm. Mateo is in 3rd grade.' });
   }
   // follow-up calls after tours: the office has made most of them already; a few are still to do
   S.bookings.forEach(function (b) { if (b.status === 'booked' && b.came !== null && E.hash32('call' + b.id) % 4 !== 0) { var tt = E.tour(S, b.tour); b.called = { at: E.addDays(E.at(tt.date, '15:00'), 1), by: 'Office', how: b.came ? 'spoke' : 'vm' }; } });
@@ -1137,7 +1137,7 @@ O.results = function () {
   var chips = '<div class="chips" role="group" aria-label="Dates">' + [['window', 'This window · ' + fShort(S.cfg.open, 'en-US') + '–' + fShort(S.cfg.close, 'en-US')], ['30', 'Last 30 days'], ['season', 'This season · Oct 5–' + fShort(S.now, 'en-US')], ['custom', 'Custom…']].map(function (x) { return '<button class="chip" type="button" data-act="range" data-v="' + x[0] + '" aria-pressed="' + (UI.range === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>' +
     (UI.range === 'custom' ? '<form class="filt" data-act="range-custom"><label class="fl" for="rf">From</label><input type="date" id="rf" value="' + esc(UI.from || '2026-10-05') + '"><label class="fl" for="rt">To</label><input type="date" id="rt" value="' + esc(UI.to || E.day(S.now)) + '"><button class="btn mini" type="submit">Show</button></form>' : '');
   var any = R.total[0] || R.total[1] || R.total[3];
-  if (!any) return offShell('results', 'Results', chips + when() + '<div class="ocols"><div>' + sec('By source and campaign', 'i-ad', null, empty('i-ad', 'No sign-ups from ads yet', 'Counts show here once families arrive through a tagged ad link or a Facebook lead form.' + (mkt ? '' : ' Make a link on the right and give it to Bloomwell.'))) + '</div><div>' + (mkt ? '' : adLinks()) + '</div></div>');
+  if (!any) return offShell('results', 'Results', chips + when() + '<div class="ocols"><div>' + sec('By source and campaign', 'i-ad', null, empty('i-ad', 'No sign-ups from ads yet', 'Counts show here once families arrive through a tagged ad link or a Facebook lead form.' + (mkt ? '' : ' Make a link on the right and give it to the agency.'))) + '</div><div>' + (mkt ? '' : adLinks()) + '</div></div>');
   var funnel = '<div class="stats fun">' + E.STEPS.map(function (st, i) { return '<div class="stat"><b>' + cell(R.total[i]) + '</b><span>' + st + '</span><small>' + (i && E.rate(R.total[i - 1], R.total[i]) ? E.rate(R.total[i - 1], R.total[i]) + ' of the step before' : '&nbsp;') + '</small></div>'; }).join('') + '</div>';
   var th = '<thead><tr><th>%s</th>' + SH.map(function (x, i) { return '<th class="n" title="' + E.STEPS[i] + '">' + x + '</th>'; }).join('') + '</tr></thead>';
   var src = '<div class="tscroll" tabindex="0" role="region" aria-label="By source and campaign"><table class="t rt">' + th.replace('%s', 'Source · campaign') + '<tbody>' + R.rows.map(function (r) { return '<tr><th scope="row"><b>' + esc(r.name) + '</b>' + (r.campaign ? '<span class="sub2">' + esc(r.campaign) + '</span>' : r.kind === 'friend' || r.kind === 'event' ? '<span class="sub2">they said</span>' : r.kind === 'website' ? '<span class="sub2">no tag</span>' : '') + '</th>' + r.n.map(function (n, i) { return '<td class="n">' + cell(n) + (i && E.rate(r.n[i - 1], n) ? '<span class="sub2">' + E.rate(r.n[i - 1], n) + '</span>' : '') + '</td>'; }).join('') + '</tr>'; }).join('') + '<tr class="tot"><th scope="row">All sources</th>' + R.total.map(function (n, i) { return '<td class="n">' + cell(n) + (i ? '<span class="sub2">' + E.rate(R.total[i - 1], n) + '</span>' : '') + '</td>'; }).join('') + '</tr></tbody></table></div>';
@@ -1146,7 +1146,7 @@ O.results = function () {
   var note = lock('i-lock', 'Counts only. A count under 5 shows as “under 5”, so no number can point to one family. Each rate compares a step with the one before; rates show only when both counts are 5 or more. A family can apply without a tour, so a step can pass 100%.');
   var exp = '<button class="btn mini" type="button" data-act="results-csv">' + I('i-out', 's') + '<span class="hide-s">Export counts (CSV)</span><span class="sr">Export</span></button>';
   return offShell('results', 'Results', chips + '<p class="when"><span>' + fDate(rg[0], 'en-US') + ' – ' + fDate(rg[1] > S.now ? S.now : rg[1], 'en-US') + '</span><span class="sample">Sample data</span></p>' + funnel + (mkt ? '' : gradeBoard()) + sec('By source and campaign', 'i-ad', null, src + note, { more: exp }) + sec('By week', 'i-chart', null, wk) +
-    '<div class="ocols"><div>' + (mkt ? sec('What you can see', 'i-eye', null, '<div class="onote" style="border-top:0">This screen only: counts by week, source and campaign. No names, contact details, children, applications or documents.<small>Marketing (Bloomwell) role · set by the director</small></div>') : adLinks()) + '</div><div></div></div>');
+    '<div class="ocols"><div>' + (mkt ? sec('What you can see', 'i-eye', null, '<div class="onote" style="border-top:0">This screen only: counts by week, source and campaign. No names, contact details, children, applications or documents.<small>Marketing (agency) role · set by the director</small></div>') : adLinks()) + '</div><div></div></div>');
 };
 // every family once, by the grade they want and where they stand today; each number opens that list
 function gradeBoard() {
@@ -1161,7 +1161,7 @@ function gradeBoard() {
 function adLinks() { var c = UI.al || { c: 'Spring tours', w: 'Facebook', p: 'tour' };
   var base = location.href.split('#')[0] + '#/f/';
   return sec('Ad links', 'i-link', null, '<form style="padding:4px 12px 12px" data-act="adlink"><div class="fld" style="margin-top:8px"><label for="alc" style="font-size:14px">Campaign name</label><input type="text" id="alc" value="' + esc(c.c) + '" data-act="adl" style="min-height:40px;font-size:15px"></div><div class="two"><div class="fld" style="margin-top:8px"><label for="als" style="font-size:14px">Where it runs</label><select id="als" data-act="adl" style="min-height:40px;font-size:15px">' + ['Facebook', 'Instagram', 'Google'].map(function (x) { return '<option' + (c.w === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div><div class="fld" style="margin-top:8px"><label for="alp" style="font-size:14px">Opens</label><select id="alp" data-act="adl" style="min-height:40px;font-size:15px"><option value="tour">Tour booking</option><option value="interest"' + (c.p === 'interest' ? ' selected' : '') + '>Interest list</option></select></div></div>' +
-    '<p class="alink"><span class="seed" id="aln">' + esc(E.adLink(base, c.w, c.c, c.p)) + '</span></p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn main mini" type="button" data-act="copy-link">' + I('i-link', 's') + 'Copy link</button><span style="font-size:12.5px;color:var(--o-ink-2);align-self:center">Give this to Bloomwell.' + draft('Draft: the address is a placeholder') + '</span></div></form>' + lock('i-info', 'No ad trackers on the application or registration pages. The tag only records the source on the family’s record.')); }
+    '<p class="alink"><span class="seed" id="aln">' + esc(E.adLink(base, c.w, c.c, c.p)) + '</span></p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn main mini" type="button" data-act="copy-link">' + I('i-link', 's') + 'Copy link</button><span style="font-size:12.5px;color:var(--o-ink-2);align-self:center">Give this to the agency.' + draft('Draft: the address is a placeholder') + '</span></div></form>' + lock('i-info', 'No ad trackers on the application or registration pages. The tag only records the source on the family’s record.')); }
 
 // ----- emails -----
 
@@ -1249,7 +1249,7 @@ O.signin = function () {
   var st = UI.signin || { step: 1, email: '' }, err = UI.err ? '<div class="alert err" role="alert">' + I('i-alert') + '<span>' + esc(UI.err) + '</span></div>' : '';
   var body = st.step === 1 ?
     '<form data-act="signin-1" novalidate><p style="margin:0">Staff only. We email you a 6-digit code; there’s no password to remember.</p>' + err + fld('se', 'Your school email', '<input type="email" id="se" autocomplete="email" value="' + esc(st.email) + '">') + '<div class="acts"><button class="btn main" type="submit">Email me a code</button></div></form>' +
-      '<p class="pri-note" style="margin-top:12px">Sample people: jocelin@school.example (office), erin@ (enrollment), sarah@ (director), team@agency.example (marketing).</p>'
+      '<p class="pri-note" style="margin-top:12px">Sample people: office@school.example (office), director@school.example (director), team@agency.example (marketing).</p>'
     : '<form data-act="signin-2" novalidate><p style="margin:0">If <b>' + esc(st.email) + '</b> is on the staff list, a code is on its way. It works for 10 minutes.</p>' + err +
       (st.demo ? '<div class="codebox">Sample: the code would arrive by email. Here it is: <span class="seed">' + esc(st.demo) + '</span></div>' : '') +
       fld('sc', '6-digit code', '<input type="text" id="sc" inputmode="numeric" autocomplete="one-time-code" maxlength="6">') + '<div class="acts"><button class="btn main" type="submit">Sign in</button><button class="btn" type="button" data-act="signin-back">Use another email</button></div></form>';
@@ -1346,7 +1346,7 @@ function offerWhy(a) {
 // Erik, 8 Dec 2026: a private link, index.html?season=tours, opens the sample in tour season (Dec 7, before applications
 // open) for showing the interest list and tours. It keeps its own saved copy, so the usual link is untouched.
 var TOURS_MODE = /[?&]season=tours(&|$)/.test(location.search), WANT = TOURS_MODE ? 'before' : 'offers';
-var KEY = TOURS_MODE ? 'scc-enroll-demo-tours-v1' : 'scc-enroll-demo-v1';
+var KEY = TOURS_MODE ? 'scc-enroll-demo-tours-g1' : 'scc-enroll-demo-g1';
 function save() { try { localStorage.setItem(KEY, JSON.stringify({ S: S, LANG: LANG, ROLE: ROLE })); } catch (e) { /* private window: the demo still works, it just starts over next time */ } }
 function load() { try { var x = JSON.parse(localStorage.getItem(KEY) || 'null'); if (x && x.S && x.S.v === 1 && x.S.sc === WANT && x.S.rv === 5) { S = x.S; if (!S.staff) { var b0 = E.blankState(S.now); S.staff = b0.staff; } S.tplText = S.tplText || {}; LANG = x.LANG || 'en'; ROLE = x.ROLE || 'family'; return true; } } catch (e) { } return false; }
 function start(sc) { S = X.build(sc); S.sc = sc; S.rv = 5; /* sample version: calls after a tour (9 Dec 2026); grade board, returning students, email sender (9 Dec 2026); one Office role (8 Dec 2026); the school's published dates and preferences (7 Dec 2026) */ S.me = sc === 'offers' ? S.visitor : null; S.drafts = {}; UI.apply = null; save(); }
@@ -1392,7 +1392,7 @@ function jumps() { var c = S.cfg, L = [['', 'Jump to…']], add = function (t, n
   var by = S.apps.filter(function (a) { return a.status === 'offered'; }).map(function (a) { return a.offer.by; }).sort()[0]; if (by) add(E.addDays(by, 0).slice(0, 11) + '17:01', 'First offer deadline · ' + fDay(by, 'en-US') + ': unanswered offers pass on');
   return L; }
 var WHAT = { family: 'Joins the list, books a tour, applies, answers an offer', office: 'Families, tours, emails, the lottery and offers', director: 'Signs off the lottery; sees everything', marketing: 'Counts only: no names, no families' };
-function whoLabel() { var w = whoNow(); if (w === 'family') return 'A family (Ana)'; if (w === 'out') return 'Office sign-in'; var p = E.staffBy(S, 'id', w); var rl = p ? (E.ROLES[p.role] || 'Office').replace(' (Bloomwell)', '') : ''; return p ? (p.name === rl ? rl : p.name + ' · ' + rl) : ''; }
+function whoLabel() { var w = whoNow(); if (w === 'family') return 'A family (Ana)'; if (w === 'out') return 'Office sign-in'; var p = E.staffBy(S, 'id', w); var rl = p ? (E.ROLES[p.role] || 'Office').replace(' (agency)', '') : ''; return p ? (p.name === rl ? rl : p.name + ' · ' + rl) : ''; }
 function bar() {
   var b = document.getElementById('demo');
   b.innerHTML = '<div class="db-in"><span class="db-t">Demo</span><span class="db-who">' + esc(whoLabel()) + '</span><span class="db-date">' + fDT(S.now, 'en-US') + '</span>' +
@@ -1569,7 +1569,7 @@ function act(el, e) {
       if (n <= seats) { E.runDraw(S, g, ROLE); save(); render(); toast('Recorded: room for everyone in ' + gname(g, 'en') + '.'); return; }
       var seed = E.newSeed(); UI.seed = seed;
       dialog('Run the ' + gname(g, 'en') + ' drawing', '<p>' + n + ' applications for ' + seats + ' seats. Show this seed on the screen in the room before you press Run:</p><p class="alink" style="text-align:center"><span class="seed" style="font-size:20px">' + seed + '</span></p><p class="pri-note">Anyone with the seed and the frozen list can run it again and get the same order.</p>', '<button class="btn main" type="button" data-act="draw-yes" data-g="' + g + '">Run it</button><button class="btn" type="button" data-act="close">Not yet</button>'); return;
-    case 'draw-yes': var dr = E.runDraw(S, el.dataset.g, ROLE, UI.seed); closeD(); save(); render(); if (!dr.err) toast('Drawn. ' + (E.can(ROLE, 'signoff') ? 'Sign it off to release the offers.' : 'Sarah signs it off next.')); return;
+    case 'draw-yes': var dr = E.runDraw(S, el.dataset.g, ROLE, UI.seed); closeD(); save(); render(); if (!dr.err) toast('Drawn. ' + (E.can(ROLE, 'signoff') ? 'Sign it off to release the offers.' : 'The director signs it off next.')); return;
     case 'signoff': E.signOff(S, el.dataset.g, ROLE); save(); render(); toast('Signed off. The offers can go out.'); return;
     case 'recheck': var dd = S.draws[el.dataset.g], again = E.drawOrder(S, el.dataset.g, dd.seed); toast(again.order.join() === dd.order.join() && again.fp === dd.fp ? 'Same seed, same list: the same order. Checked.' : 'The order doesn’t match. Something changed: look at the audit log.'); return;
     case 'public-list': var d2 = S.draws[el.dataset.g]; download('lottery-' + el.dataset.g + '-public.csv', E.csv([['drawn', 'application', 'result']].concat(d2.order.map(function (x, i) { var a3 = E.app(S, x); return [i + 1, x, i < d2.seats ? 'seat' : 'waitlist ' + (i - d2.seats + 1)]; }))) ); return;
@@ -1601,7 +1601,7 @@ document.addEventListener('submit', function (e) { var el = e.target.closest('[d
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && document.querySelector('#dlg .modal')) closeD(); });
 window.addEventListener('hashchange', function () { UI.err = ''; UI.full = null; UI.changeTour = false; render(); focusMain(); });
 
-// Erik, 6 Dec 2026: the demo opens as Sarah, the director, on Today; links into a family page still open as the family
+// Erik, 6 Dec 2026: the demo opens as the director, on Today; links into a family page still open as the family
 function director() { var p0 = E.staffBy(S, 'role', 'director'); return p0 ? p0.id : null; }
 function office() { var p1 = E.staffBy(S, 'role', 'office'); return p1 ? p1.id : null; }
 function first() { return TOURS_MODE ? office() : director(); }   // tour season is the office's time of year
